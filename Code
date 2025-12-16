@@ -1,0 +1,366 @@
+%--------------------------------------------------------------------------%
+%   Posner Cuing Task - Constrained Randomization
+%   
+%   SETTINGS:
+%   - Validity: EXACTLY 70% Valid (42 trials), 30% Invalid (18 trials)
+%   - Randomization: Pseudo-random with Constraint
+%   - CONSTRAINT: Target never appears on same side > 3 times in a row.
+%   - Target: Black Star
+%   - Background: Lilac (#F6CEFC)
+%   - Font: Arial
+%--------------------------------------------------------------------------%
+
+% Clear the workspace
+close all;
+clear;
+sca;
+
+%--------------------%
+%   Data File Setup
+%--------------------%
+c = clock;
+timeTag = sprintf('%02d-%02d-%02d_%02d-%02d', c(1), c(2), c(3), c(4), c(5));
+xlsxFileName = ['PosnerData_' timeTag '.xlsx'];
+txtFileName  = ['PosnerData_Backup_' timeTag '.txt'];
+
+%--------------------%
+%   Screen setup
+%--------------------%
+PsychDefaultSetup(2);
+
+% Skip sync tests ** FOR DEMO ONLY ** (Set to 0 for real data collection)
+Screen('Preference', 'SkipSyncTests', 1);
+
+% Seed Random Number Generator
+rng('shuffle');
+
+% Set screen number
+screenNumber = max(Screen('Screens'));
+
+% --- COLORS ---
+white = WhiteIndex(screenNumber);
+black = BlackIndex(screenNumber);
+red = [1 0 0];
+green = [0 1 0];
+
+% Custom Background Color: Hex #F6CEFC -> RGB [246 206 252]
+bgColor = [246 206 252];
+
+% Custom Box Color: Light Grey
+boxColor = [200 200 200]; 
+
+% Open the screen with Custom Background
+[window, windowRect] = PsychImaging('OpenWindow', screenNumber, bgColor, []);
+Screen('Flip', window);
+ifi = Screen('GetFlipInterval', window);
+
+% --- FONT SETUP ---
+Screen('TextSize', window, 100); 
+Screen('TextFont', window, 'Arial'); 
+
+% Priority
+topPriorityLevel = MaxPriority(window);
+Priority(topPriorityLevel);
+
+% Center coordinates
+[xCenter, yCenter] = RectCenter(windowRect);
+
+%----------------------------%
+%   Stimuli information
+%----------------------------%
+
+% --- CUE (Arrow) ---
+arrowLeft = '<';  
+arrowRight = '>'; 
+cueColor = black;
+cueYPos = yCenter - 80; % Shift above fixation
+
+% --- TARGET (Star) ---
+targetSymbol = '*'; 
+targetColor = black; 
+
+% --- FIXATION (Cross) ---
+fixCrossDimPix = 20; 
+fixCrossLineWidth = 4;
+fixCrossColor = black;
+
+% Define relative coordinates for the cross
+xCoords = [-fixCrossDimPix fixCrossDimPix 0 0];
+yCoords = [0 0 -fixCrossDimPix fixCrossDimPix];
+allCoords = [xCoords; yCoords];
+
+% --- POSITIONS & BOXES ---
+leftPosX = windowRect(3) * 0.25;
+rightPosX = windowRect(3) * 0.75;
+
+% Define Box Size
+boxSize = 200; 
+rectSize = 150; 
+
+% Create Rects
+leftBoxRect = CenterRectOnPointd([0 0 boxSize boxSize], leftPosX, yCenter);
+rightBoxRect = CenterRectOnPointd([0 0 boxSize boxSize], rightPosX, yCenter);
+
+leftTextRect = CenterRectOnPointd([0 0 rectSize rectSize], leftPosX, yCenter);
+rightTextRect = CenterRectOnPointd([0 0 rectSize rectSize], rightPosX, yCenter);
+centerTextRect = CenterRectOnPointd([0 0 rectSize rectSize], xCenter, cueYPos);
+
+%----------------------------------------------------------------------%
+%                       Timings
+%----------------------------------------------------------------------%
+fixTimeFrames = round(0.5 / ifi);
+cueTimeFrames = round(0.1 / ifi);
+gapTimeFrames = round(0.3 / ifi);
+isiTimeSecs = 1.0;
+waitframes = 1;
+
+%----------------------------------------------------------------------%
+%                       Keyboard
+%----------------------------------------------------------------------%
+escapeKey = KbName('ESCAPE');
+leftKey = KbName('LeftArrow');
+rightKey = KbName('RightArrow');
+HideCursor;
+
+%----------------------------------------------------------------------%
+%                       Procedure Setup (Constrained)
+%----------------------------------------------------------------------%
+numPractice = 3;
+numExpTrials = 60; 
+
+% --- Setup Experimental Matrix (70% Valid / 30% Invalid) ---
+numValidPerSide = 21;   
+numInvalidPerSide = 9; 
+
+% Valid: Cue and Target same side
+validLeft = repmat([0; 0], 1, numValidPerSide);
+validRight = repmat([1; 1], 1, numValidPerSide);
+
+% Invalid: Cue and Target different sides
+invalidLeftTarget = repmat([1; 0], 1, numInvalidPerSide); % Cue R, Target L
+invalidRightTarget = repmat([0; 1], 1, numInvalidPerSide); % Cue L, Target R
+
+% Combine into one big matrix
+expMat = [validLeft validRight invalidLeftTarget invalidRightTarget];
+
+% *** CONSTRAINED RANDOMIZATION LOGIC ***
+% We assume valid sequence not found initially
+validSequenceFound = false;
+maxConsecutive = 3;
+
+while ~validSequenceFound
+    % 1. Shuffle the matrix
+    expMatShuff = Shuffle(expMat, 2);
+    
+    % 2. Check the sequence for streaks
+    targetLocs = expMatShuff(2, :); % Row 2 is target location
+    
+    currentStreak = 1;
+    hasBadStreak = false;
+    
+    for i = 2:length(targetLocs)
+        if targetLocs(i) == targetLocs(i-1)
+            currentStreak = currentStreak + 1;
+        else
+            currentStreak = 1;
+        end
+        
+        % If streak exceeds limit, flag it and break inner loop
+        if currentStreak > maxConsecutive
+            hasBadStreak = true;
+            break; 
+        end
+    end
+    
+    % 3. If no bad streak found, we are good to go!
+    if ~hasBadStreak
+        validSequenceFound = true;
+    end
+end
+
+% --- Setup Practice Matrix ---
+pracMat = [0 1 0; 0 1 1];
+pracMatShuff = Shuffle(pracMat, 2);
+
+% Add Row 3 to track block: 1 = Practice, 0 = Experiment
+pracMatShuff(3, :) = 1; 
+expMatShuff(3, :) = 0;
+
+% Concatenate: Practice first, then Randomized Experiment
+masterMat = [pracMatShuff expMatShuff];
+totalTrials = size(masterMat, 2);
+
+% Pre-allocate Data Matrix
+dataMat = nan(totalTrials, 4);
+
+%----------------------------------------------------------------------%
+%                       Instructions
+%----------------------------------------------------------------------%
+Screen('TextSize', window, 40); 
+msg = sprintf(['Posner Cueing Task\n\n' ...
+    'Fixate on the central CROSS (+).\n\n' ...
+    'An ARROW (< or >) will appear ABOVE the cross.\n' ...
+    'Then a STAR (%s) will appear inside the LEFT or RIGHT box.\n\n' ...
+    'Press LEFT ARROW for Left.\n' ...
+    'Press RIGHT ARROW for Right.\n\n' ...
+    'Feedback is provided after every trial.\n\n' ...
+    'Press any key to begin practice.'], targetSymbol);
+
+DrawFormattedText(window, msg, 'center', 'center', black);
+Screen('Flip', window);
+KbStrokeWait;
+
+% Initial Screen (Boxes + Fixation)
+Screen('FillRect', window, boxColor, leftBoxRect);
+Screen('FillRect', window, boxColor, rightBoxRect);
+Screen('DrawLines', window, allCoords, fixCrossLineWidth, fixCrossColor, [xCenter yCenter], 0);
+vbl = Screen('Flip', window);
+WaitSecs(1.0);
+
+%----------------------------------------------------------------------%
+%                       Main Loop
+%----------------------------------------------------------------------%
+for trial = 1:totalTrials
+    
+    % Get Conditions
+    cueDir = masterMat(1, trial);    % 0=Left, 1=Right
+    targetLoc = masterMat(2, trial); % 0=Left, 1=Right
+    isPractice = masterMat(3, trial);
+    isValid = (cueDir == targetLoc);
+    
+    % Prepare Strings/Rects
+    if cueDir == 0, cueString = arrowLeft; else, cueString = arrowRight; end
+    if targetLoc == 0, targetRect = leftTextRect; else, targetRect = rightTextRect; end
+    
+    % Transition Screen (Practice -> Experiment)
+    if trial == numPractice + 1
+        Screen('TextSize', window, 40);
+        DrawFormattedText(window, 'Practice Finished.\nPress any key to start Experiment.', 'center', 'center', black);
+        % Draw static elements behind text
+        Screen('FillRect', window, boxColor, leftBoxRect);
+        Screen('FillRect', window, boxColor, rightBoxRect);
+        Screen('DrawLines', window, allCoords, fixCrossLineWidth, fixCrossColor, [xCenter yCenter], 0);
+        Screen('Flip', window);
+        KbStrokeWait;
+        
+        % Reset to empty screen
+        Screen('FillRect', window, boxColor, leftBoxRect);
+        Screen('FillRect', window, boxColor, rightBoxRect);
+        Screen('DrawLines', window, allCoords, fixCrossLineWidth, fixCrossColor, [xCenter yCenter], 0);
+        vbl = Screen('Flip', window);
+        WaitSecs(1.0);
+    end
+
+    % --- Stimulus Presentation ---
+    Screen('TextSize', window, 100);
+
+    % 1. Fixation (with Boxes)
+    for i = 1:fixTimeFrames
+        Screen('FillRect', window, boxColor, leftBoxRect);
+        Screen('FillRect', window, boxColor, rightBoxRect);
+        Screen('DrawLines', window, allCoords, fixCrossLineWidth, fixCrossColor, [xCenter yCenter], 0);
+        vbl = Screen('Flip', window, vbl + (waitframes - 0.5) * ifi);
+    end
+
+    % 2. Cue (Arrow + Fixation + Boxes)
+    for i = 1:cueTimeFrames
+        % Draw Boxes
+        Screen('FillRect', window, boxColor, leftBoxRect);
+        Screen('FillRect', window, boxColor, rightBoxRect);
+        % Draw Cue
+        DrawFormattedText(window, cueString, 'center', 'center', cueColor, [], [], [], [], [], centerTextRect);
+        % Draw Fixation
+        Screen('DrawLines', window, allCoords, fixCrossLineWidth, fixCrossColor, [xCenter yCenter], 0);
+        vbl = Screen('Flip', window, vbl + (waitframes - 0.5) * ifi);
+    end
+    
+    % 3. Gap (Fixation + Boxes only)
+    for i = 1:gapTimeFrames
+        Screen('FillRect', window, boxColor, leftBoxRect);
+        Screen('FillRect', window, boxColor, rightBoxRect);
+        Screen('DrawLines', window, allCoords, fixCrossLineWidth, fixCrossColor, [xCenter yCenter], 0);
+        vbl = Screen('Flip', window, vbl + (waitframes - 0.5) * ifi);
+    end
+    
+    % 4. Target (Star + Fixation + Boxes) -> Until Response
+    % Draw Boxes
+    Screen('FillRect', window, boxColor, leftBoxRect);
+    Screen('FillRect', window, boxColor, rightBoxRect);
+    % Draw Target
+    DrawFormattedText(window, targetSymbol, 'center', 'center', targetColor, [], [], [], [], [], targetRect);
+    % Draw Fixation
+    Screen('DrawLines', window, allCoords, fixCrossLineWidth, fixCrossColor, [xCenter yCenter], 0);
+    
+    vbl = Screen('Flip', window, vbl + (waitframes - 0.5) * ifi);
+    tStart = vbl;
+
+    % --- Response Collection ---
+    respToBeMade = true;
+    while respToBeMade
+        [keyIsDown, secs, keyCode] = KbCheck;
+        if keyIsDown
+            if keyCode(escapeKey)
+                sca; return;
+            elseif keyCode(leftKey)
+                response = 0;
+                rt = secs - tStart;
+                respToBeMade = false;
+            elseif keyCode(rightKey)
+                response = 1;
+                rt = secs - tStart;
+                respToBeMade = false;
+            end
+        end
+    end
+    
+    correctness = (response == targetLoc);
+    
+    % Store Data
+    dataMat(trial, :) = [rt, correctness, isValid, isPractice];
+    
+    % Backup Save
+    writematrix(dataMat, txtFileName, 'Delimiter', '\t');
+    
+    % --- Feedback ---
+    Screen('TextSize', window, 40); 
+    % Draw Boxes
+    Screen('FillRect', window, boxColor, leftBoxRect);
+    Screen('FillRect', window, boxColor, rightBoxRect);
+    
+    if correctness
+        DrawFormattedText(window, 'Correct!', 'center', yCenter - 80, green);
+    else
+        DrawFormattedText(window, 'Wrong!', 'center', yCenter - 80, red);
+    end
+    
+    % Draw Fixation
+    Screen('DrawLines', window, allCoords, fixCrossLineWidth, fixCrossColor, [xCenter yCenter], 0);
+    vbl = Screen('Flip', window);
+    WaitSecs(0.8); 
+    
+    % --- ITI ---
+    Screen('FillRect', window, boxColor, leftBoxRect);
+    Screen('FillRect', window, boxColor, rightBoxRect);
+    Screen('DrawLines', window, allCoords, fixCrossLineWidth, fixCrossColor, [xCenter yCenter], 0);
+    vbl = Screen('Flip', window);
+    WaitSecs(isiTimeSecs);
+end
+
+%--------------------%
+%   Save Excel File
+%--------------------%
+try
+    T = array2table(dataMat, 'VariableNames', {'ReactionTime', 'Accuracy', 'Validity', 'IsPractice'});
+    writetable(T, xlsxFileName);
+    disp(['Success: Data saved to ' xlsxFileName]);
+catch
+    disp('Warning: Excel save failed. Data is in the .txt backup.');
+end
+
+% End Experiment
+Screen('TextSize', window, 40);
+DrawFormattedText(window, 'Experiment Finished. Thank you!', 'center', 'center', black);
+Screen('Flip', window);
+KbStrokeWait;
+
+sca;
